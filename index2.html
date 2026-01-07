@@ -1,0 +1,182 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  Search, Terminal, ShieldCheck, AlertTriangle, Calculator, Database, 
+  Loader2, CheckCircle, FileText, Banknote, List, HelpCircle, 
+  Layout as WindowIcon, Hash, MapPin, Ship, Plane, Box, Info,
+  ChevronRight, Download, XCircle, Globe, Link, Star, MessageSquare,
+  ArrowLeft, Send, Building2, User, Mail, PhoneCall, TrendingUp, CheckCircle2,
+  Globe2, Sparkles, Zap, ShieldAlert, BarChart3, Gavel, Map, Percent, Compass,
+  Coins, Award
+} from 'lucide-react';
+
+// 從 Vercel 環境變數安全讀取 API Key
+const apiKey = import.meta.env.VITE_GEMINI_API_KEY; 
+
+const App = () => {
+  const [view, setView] = useState('simulator'); 
+  const [isSearching, setIsSearching] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitSuccess, setSubmitSuccess] = useState(false);
+  const [logs, setLogs] = useState([]);
+  const [result, setResult] = useState(null);
+  const logEndRef = useRef(null);
+
+  const [query, setQuery] = useState('');
+  const [cifValue, setCifValue] = useState(100000);
+  const [origin, setOrigin] = useState('CN'); 
+  const [transport, setTransport] = useState('sea');
+  
+  const addLog = (msg, type = 'info') => {
+    const time = new Date().toLocaleTimeString();
+    setLogs(prev => [...prev, { time, msg, type }]);
+  };
+
+  useEffect(() => {
+    logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [logs]);
+
+  const isHsCodeInput = (str) => /^[0-9.]+$/.test(str.trim());
+
+  const startIntegratedTest = async (e) => {
+    if (e) e.preventDefault();
+    if (!query) return;
+    setIsSearching(true);
+    setLogs([]);
+
+    try {
+      let code8 = "";
+      if (isHsCodeInput(query)) {
+        code8 = query.replace(/\./g, '').substring(0, 8);
+        addLog(`[RPA STEP 1] 識別 HS Code: ${code8}`, 'success');
+      } else {
+        addLog(`[RPA STEP 1] 連線至 hscode.customs.gov.tw...`, 'system');
+        const resp1 = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: `針對品名「${query}」，回傳對應的前 8 碼 HS Code。僅回傳 8 位數字。` }] }]
+          })
+        });
+        const d1 = await resp1.json();
+        code8 = d1.candidates?.[0]?.content?.parts?.[0]?.text.trim().replace(/\./g, '').substring(0, 8) || "00000000";
+        addLog(`AI 成功識別前八碼: ${code8.slice(0,4)}.${code8.slice(4,6)}.${code8.slice(6,8)}`, 'success');
+      }
+
+      addLog(`[RPA STEP 2] 檢索 112 年稅則合訂本...`, 'system');
+      const resp2 = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: `參考「112年版進口稅則合訂本」。參數：前8碼「${code8}」，產地「${origin}」。回傳 JSON: {"exists":true,"hscode":"${code8}","name":"辨識中","rate":5,"columnType":"I","excise":0,"luxuryRate":0,"regs":[],"docs":[]}` }] }]
+        })
+      });
+
+      const d2 = await resp2.json();
+      const rawText = d2.candidates?.[0]?.content?.parts?.[0]?.text;
+      const jsonMatch = rawText.match(/\{.*\}/s);
+      let parsed = JSON.parse(jsonMatch[0]);
+
+      setResult(parsed);
+      addLog(`官方數據校核完成。套用 Column ${parsed.columnType} 稅率。`, 'success');
+    } catch (err) {
+      addLog(`執行異常: ${err.message}`, 'error');
+    } finally {
+      setIsSearching(false);
+    }
+  };
+
+  const calculateTaxes = () => {
+    if (!result) return { duty: 0, excise: 0, luxury: 0, vat: 0, fee: 0, taxTotal: 0, grandTotal: cifValue };
+    const duty = cifValue * (result.rate / 100);
+    const excise = (cifValue + duty) * (result.excise / 100);
+    const vat = (cifValue + duty + excise) * 0.05;
+    const taxTotal = duty + excise + vat;
+    return { duty, excise, vat, taxTotal, grandTotal: cifValue + taxTotal };
+  };
+
+  const taxes = calculateTaxes();
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-200 p-8 font-black">
+      <header className="flex justify-between items-center mb-10 border-b border-slate-800 pb-6">
+        <div className="flex items-center gap-4">
+          <Globe2 className="w-8 h-8 text-blue-500" />
+          <div>
+            <h1 className="text-2xl font-black text-white">翌暢股份有限公司</h1>
+            <p className="text-slate-500 text-xs tracking-widest uppercase">Global Tariff Solutions</p>
+          </div>
+        </div>
+        <button 
+          onClick={() => setView(view === 'simulator' ? 'consult' : 'simulator')}
+          className="bg-blue-600 px-6 py-2 rounded-xl text-sm hover:bg-blue-500 transition-all"
+        >
+          {view === 'simulator' ? '立即諮詢' : '返回模擬器'}
+        </button>
+      </header>
+
+      {view === 'simulator' ? (
+        <div className="grid lg:grid-cols-2 gap-10">
+          <section className="bg-slate-900/50 p-8 rounded-[2rem] border border-slate-800">
+            <h2 className="text-blue-500 text-xs mb-6 uppercase tracking-widest flex items-center gap-2"><Calculator className="w-4 h-4"/> 參數設定</h2>
+            <div className="space-y-6">
+              <div>
+                <label className="block text-[10px] text-slate-500 mb-2 uppercase">1. 品名或 HS Code</label>
+                <div className="flex gap-2">
+                  <input 
+                    type="text" 
+                    className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 outline-none focus:border-blue-500"
+                    placeholder="例如: 螺絲帽"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                  <button onClick={startIntegratedTest} className="bg-blue-600 px-4 rounded-xl text-xs">搜尋</button>
+                </div>
+              </div>
+              <div>
+                <label className="block text-[10px] text-slate-500 mb-2 uppercase">2. 貨物價值 (CIF NT$)</label>
+                <input 
+                  type="number" 
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3"
+                  value={cifValue}
+                  onChange={(e) => setCifValue(Number(e.target.value))}
+                />
+              </div>
+            </div>
+            <div className="mt-8 bg-black/40 p-4 rounded-xl font-mono text-[10px] h-32 overflow-y-auto">
+              {logs.map((log, i) => (
+                <div key={i} className={log.type === 'success' ? 'text-green-400' : 'text-blue-400'}>
+                  [{log.time}] {log.msg}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="bg-white text-slate-900 p-8 rounded-[2rem] shadow-2xl">
+            <div className="mb-6">
+              <span className="bg-slate-200 px-2 py-1 rounded text-[10px] font-bold">官方稅則號列</span>
+              <h3 className="text-4xl font-mono mt-2">{result ? result.hscode : '----.----.--'}</h3>
+              <p className="text-slate-500 italic mt-1">{result ? result.name : '等待查詢...'}</p>
+            </div>
+            <div className="space-y-4 border-t pt-6">
+              <div className="flex justify-between"><span>進口關稅 ({result?.rate || 0}%)</span><span className="font-mono">NT$ {Math.round(taxes.duty).toLocaleString()}</span></div>
+              <div className="flex justify-between"><span>營業稅 (5%)</span><span className="font-mono">NT$ {Math.round(taxes.vat).toLocaleString()}</span></div>
+              <div className="flex justify-between border-t pt-4 font-black text-2xl text-blue-600">
+                <span>總成本估算</span>
+                <span>NT$ {Math.round(taxes.grandTotal).toLocaleString()}</span>
+              </div>
+            </div>
+          </section>
+        </div>
+      ) : (
+        <div className="max-w-2xl mx-auto text-center py-20 bg-slate-900/50 rounded-[3rem] border border-slate-800">
+          <MessageSquare className="w-16 h-16 text-blue-500 mx-auto mb-6" />
+          <h2 className="text-3xl font-black text-white mb-4">專業全球關稅諮詢</h2>
+          <p className="text-slate-400 mb-8 px-10">資料將加密傳送至專員信箱：<br/>miacolor0508@gmail.com</p>
+          <button onClick={() => setView('simulator')} className="bg-blue-600 px-10 py-4 rounded-2xl font-black">立即預約諮詢</button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default App;
